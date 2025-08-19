@@ -1,0 +1,749 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, interactive-widget=resizes-content">
+<title>3D Lighter Simulator</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: #0b0f14;
+    color: #e6f0ff;
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, "Helvetica Neue", Arial, "Noto Sans", "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol";
+    overscroll-behavior: none;
+    -webkit-user-select: none;
+    user-select: none;
+    touch-action: none;
+  }
+  #game {
+    position: fixed;
+    inset: 0;
+    display: grid;
+    grid-template-rows: 1fr auto;
+    align-items: stretch;
+    justify-items: center;
+  }
+  canvas {
+    width: 100vw;
+    height: 100vh;
+    display: block;
+    touch-action: none; /* we handle touch ourselves */
+  }
+  .hud {
+    position: fixed;
+    top: 10px;
+    left: 10px;
+    right: 10px;
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    pointer-events: none;
+  }
+  .fuel-wrap {
+    flex: 1;
+    height: 14px;
+    border-radius: 8px;
+    background: linear-gradient(#1b2530, #0e141b);
+    box-shadow: 0 0 0 1px rgba(255,255,255,0.15) inset, 0 2px 8px rgba(0,0,0,0.4);
+    overflow: hidden;
+  }
+  .fuel {
+    height: 100%;
+    width: 100%;
+    background: linear-gradient(90deg, #50ff90, #86ff4e, #ffd84e, #ff8a4e);
+    filter: drop-shadow(0 0 6px rgba(255,233,100,0.35));
+    transition: width .1s linear;
+  }
+  .label {
+    font-weight: 600;
+    letter-spacing: .4px;
+    text-shadow: 0 2px 6px rgba(0,0,0,0.6);
+  }
+  .btn {
+    position: fixed;
+    bottom: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 12px 18px;
+    border-radius: 12px;
+    background: linear-gradient(#1c2330, #121a24);
+    box-shadow: 0 6px 20px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.12) inset;
+    color: #e6f0ff;
+    font-weight: 700;
+    letter-spacing: .5px;
+    cursor: pointer;
+    border: none;
+  }
+  .btn:active { transform: translateX(-50%) translateY(1px) scale(0.99); }
+  #startOverlay {
+    position: fixed;
+    inset: 0;
+    background: radial-gradient(1200px 800px at 50% 20%, #142033 0%, #0b0f14 60%);
+    display: grid;
+    place-items: center;
+    z-index: 99;
+  }
+  .card {
+    max-width: 520px;
+    margin: 0 16px;
+    padding: 22px 18px;
+    border-radius: 16px;
+    background: linear-gradient(180deg, rgba(255,255,255,0.05), rgba(255,255,255,0.02));
+    box-shadow: 0 10px 40px rgba(0,0,0,0.65), 0 0 0 1px rgba(255,255,255,0.1) inset;
+    text-align: center;
+  }
+  .title {
+    font-size: 22px;
+    font-weight: 800;
+    margin-bottom: 6px;
+    letter-spacing: .6px;
+  }
+  .small {
+    opacity: .9;
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  .hint {
+    margin-top: 10px;
+    font-size: 13px;
+    opacity: .8;
+  }
+  .pill {
+    display: inline-block;
+    padding: 4px 8px;
+    border-radius: 999px;
+    background: rgba(255,255,255,0.08);
+    font-size: 12px;
+    margin: 2px;
+  }
+  #refillBtn { bottom: 64px; }
+  @media (orientation: landscape) {
+    #rotateWarn { display: grid; }
+  }
+  #rotateWarn {
+    position: fixed;
+    inset: 0;
+    display: none;
+    place-items: center;
+    background: rgba(0,0,0,0.75);
+    z-index: 90;
+    text-align: center;
+    padding: 20px;
+  }
+</style>
+</head>
+<body>
+<div id="game">
+  <canvas id="c"></canvas>
+  <div class="hud">
+    <div class="label">Fuel</div>
+    <div class="fuel-wrap"><div id="fuelBar" class="fuel"></div></div>
+    <div id="stateLabel" class="label" style="min-width:130px;text-align:right;">Idle</div>
+  </div>
+  <button id="refillBtn" class="btn" aria-label="Refill fuel">Refill (flame off)</button>
+</div>
+
+<div id="startOverlay">
+  <div class="card">
+    <div class="title">3D Lighter Simulator</div>
+    <div class="small">
+      Play in <b>portrait fullscreen</b>. Sound on for best feel.
+      <div class="hint">
+        <div class="pill">Step 1: <b>Tap &amp; hold</b> on the lighter’s <b>lid/top</b>.</div>
+        <div class="pill">Step 2: While holding, <b>drag downward</b> to flip the lid.</div>
+        <div class="pill">Step 3: Release, then <b>quick double-tap</b> the wheel area to spark.</div>
+        <div class="pill">When lit, <b>tap the wheel once</b> to extinguish.</div>
+        If timed right, the <b>flame lights</b>. Flame uses fuel (max 15s). Tap <b>Refill</b> when empty.
+      </div>
+    </div>
+    <button id="startBtn" class="btn">Tap to Start</button>
+  </div>
+</div>
+
+<div id="rotateWarn"><div class="card"><div class="title">Rotate Device</div><div class="small">This game is best in <b>portrait</b> mode.</div></div></div>
+
+<script>
+(() => {
+  // --- Basic setup ---
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  let W = window.innerWidth, H = window.innerHeight;
+  canvas.width = W; canvas.height = H;
+
+  function onResize() {
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = W; canvas.height = H;
+  }
+  window.addEventListener('resize', onResize, {passive:true});
+
+  const startBtn = document.getElementById('startBtn');
+  const startOverlay = document.getElementById('startOverlay');
+  const rotateWarn = document.getElementById('rotateWarn');
+  const stateLabel = document.getElementById('stateLabel');
+  const refillBtn = document.getElementById('refillBtn');
+  const fuelBar = document.getElementById('fuelBar');
+
+  async function enterFullscreenAndLock() {
+    try {
+      if (document.documentElement.requestFullscreen) await document.documentElement.requestFullscreen();
+      else if (document.body.requestFullscreen) await document.body.requestFullscreen();
+    } catch(e){}
+    try {
+      if (screen.orientation && screen.orientation.lock) await screen.orientation.lock('portrait');
+    } catch(e){}
+  }
+
+  startBtn.addEventListener('click', async () => {
+    await enterFullscreenAndLock();
+    startOverlay.style.display = 'none';
+    initAudio(); // user gesture
+  });
+
+  function updateRotateWarning() {
+    const isLandscape = window.matchMedia('(orientation: landscape)').matches;
+    rotateWarn.style.display = isLandscape ? 'grid' : 'none';
+  }
+  window.addEventListener('orientationchange', updateRotateWarning);
+  updateRotateWarning();
+
+  // --- Torch (flashlight) support ---
+  let torchStream = null;
+  let torchTrack = null;
+  let torchOn = false;
+
+  async function startTorch() {
+    if (torchOn) return true;
+    try {
+      if (!torchStream) {
+        torchStream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: "environment" },
+            width: { ideal: 1280 },
+            height: { ideal: 720 }
+          },
+          audio: false
+        });
+      }
+      torchTrack = torchStream.getVideoTracks()[0];
+      if (torchTrack && torchTrack.getCapabilities && torchTrack.applyConstraints) {
+        const caps = torchTrack.getCapabilities();
+        if ('torch' in caps) {
+          await torchTrack.applyConstraints({ advanced: [{ torch: true }] });
+          torchOn = true;
+          return true;
+        }
+      }
+      showTorchUnavailableOnce();
+    } catch (e) {
+      showTorchUnavailableOnce();
+    }
+    return false;
+  }
+
+  function stopTorch() {
+    if (torchTrack && torchTrack.getCapabilities && torchTrack.applyConstraints) {
+      try { torchTrack.applyConstraints({ advanced: [{ torch: false }] }); } catch(e){}
+    }
+    torchOn = false;
+  }
+
+  let torchWarned = false;
+  function showTorchUnavailableOnce() {
+    if (torchWarned) return;
+    torchWarned = true;
+    toast("Flashlight not supported on this device/browser.");
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      stopTorch();
+      if (torchStream) { try { torchStream.getTracks().forEach(t => t.stop()); } catch(e){} }
+      torchStream = null; torchTrack = null;
+    }
+  });
+
+  function toast(msg) {
+    stateLabel.textContent = msg;
+    setTimeout(() => { stateLabel.textContent = state[0].toUpperCase()+state.slice(1); }, 2000);
+  }
+
+  // --- Game state ---
+  const fuelMax = 15.0; // seconds
+  let fuel = fuelMax;
+  let flameOn = false;
+  let lastTime = performance.now();
+  let flickerT = 0;
+
+  function lighterRect() {
+    const lw = Math.min(W * 0.5, 260);
+    const lh = lw * 1.8;
+    const x = (W - lw) / 2;
+    const y = (H - lh) * 0.52;
+    return {x, y, w: lw, h: lh};
+  }
+  function lidRect() {
+    const L = lighterRect();
+    return { x: L.x, y: L.y - L.h*0.10, w: L.w, h: L.h*0.25 };
+  }
+  function wheelCircle() {
+    const L = lighterRect();
+    const r = Math.min(L.w, L.h) * 0.10;
+    const cx = L.x + L.w * 0.78;
+    const cy = L.y + L.h * 0.10;
+    return {cx, cy, r};
+  }
+  function wickPos() {
+    const L = lighterRect();
+    return { x: L.x + L.w * 0.5, y: L.y + L.h * 0.12 };
+  }
+
+  let lidOpen = 0; // 0..1
+  const openThreshold = 0.55;
+
+  // Input / sequence
+  let state = 'idle';
+  let holdStartY = 0;
+  let strikeWindowUntil = 0;
+  let lastTapTime = 0;
+  let pendingDoubleTap = false;
+
+  function setState(s) {
+    state = s;
+    stateLabel.textContent = s[0].toUpperCase() + s.slice(1);
+  }
+
+  function inRect(px, py, r) {
+    return px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h;
+  }
+  function inCircle(px, py, c) {
+    const dx = px - c.cx, dy = py - c.cy;
+    return (dx*dx + dy*dy) <= (c.r*c.r);
+  }
+
+  canvas.addEventListener('touchstart', onTouchStart, {passive:false});
+  canvas.addEventListener('touchmove',  onTouchMove,  {passive:false});
+  canvas.addEventListener('touchend',   onTouchEnd,   {passive:false});
+  canvas.addEventListener('mousedown',  e => synthTouch('start', e));
+  canvas.addEventListener('mousemove',  e => synthTouch('move',  e));
+  canvas.addEventListener('mouseup',    e => synthTouch('end',   e));
+
+  let mouseDown = false;
+  function synthTouch(kind, e) {
+    const x = e.clientX, y = e.clientY;
+    if (kind === 'start') { mouseDown = true; onTouchStart({preventDefault(){}, touches:[{clientX:x, clientY:y}]}); }
+    else if (kind === 'move' && mouseDown) { onTouchMove({preventDefault(){}, touches:[{clientX:x, clientY:y}]}); }
+    else if (kind === 'end') { mouseDown = false; onTouchEnd({preventDefault(){}}); }
+  }
+
+  function onTouchStart(e) {
+    e.preventDefault();
+    const t = e.touches[0];
+    if (!t) return;
+    const x = t.clientX, y = t.clientY;
+    const now = performance.now();
+
+    // Extinguish by tapping wheel once while lit
+    if (flameOn && inCircle(x, y, wheelCircle())) {
+      extinguish();
+      return;
+    }
+
+    if (flameOn) {
+      // If lit and tapping elsewhere, ignore
+      return;
+    }
+
+    if (state === 'idle') {
+      if (inRect(x, y, lidRect())) {
+        setState('holdingTop');
+        holdStartY = y;
+        playWheel(0.05);
+      }
+      return;
+    }
+
+    if (state === 'released' || state === 'readyStrike') {
+      if (now <= strikeWindowUntil && inCircle(x, y, wheelCircle())) {
+        const dt = now - lastTapTime;
+        lastTapTime = now;
+        if (!pendingDoubleTap) {
+          pendingDoubleTap = true;
+          setState('readyStrike');
+          playWheel(0.08);
+          setTimeout(() => { pendingDoubleTap = false; }, 320);
+        } else if (dt <= 320) {
+          pendingDoubleTap = false;
+          ignite();
+        }
+      } else {
+        failStrike();
+      }
+    }
+  }
+
+  function onTouchMove(e) {
+    e.preventDefault();
+    const t = e.touches[0];
+    if (!t) return;
+    const x = t.clientX, y = t.clientY;
+    if (state === 'holdingTop') {
+      const L = lighterRect();
+      const drag = Math.max(0, y - holdStartY);
+      const maxDrag = Math.min(L.h * 0.5, 200);
+      lidOpen = Math.min(1, drag / maxDrag);
+    }
+  }
+
+  function onTouchEnd(e) {
+    e.preventDefault();
+    if (state === 'holdingTop') {
+      if (lidOpen >= openThreshold) {
+        setState('released');
+        strikeWindowUntil = performance.now() + 1200;
+        lastTapTime = 0;
+        pendingDoubleTap = false;
+        playLidFlip();
+      } else {
+        lidOpen = 0;
+        setState('idle');
+      }
+    }
+  }
+
+  function failStrike() {
+    setState('idle');
+    lidOpen = 0;
+    pendingDoubleTap = false;
+    lastTapTime = 0;
+    playMiss();
+  }
+
+  async function ignite() {
+    if (fuel <= 0.01) {
+      playDry();
+      setState('idle');
+      lidOpen = 0;
+      return;
+    }
+    playSpark();
+    setTimeout(async () => {
+      if (fuel > 0.01) {
+        flameOn = true;
+        startFlameNoise();
+        await startTorch(); // turn flashlight on
+        setState('lit');
+      }
+    }, 90);
+  }
+
+  function extinguish() {
+    flameOn = false;
+    stopFlameNoise();
+    stopTorch(); // turn flashlight off
+    setState('idle');
+    // leave lid open; it'll slowly fall
+  }
+
+  refillBtn.addEventListener('click', () => {
+    if (flameOn) return;
+    fuel = fuelMax;
+    updateFuelBar();
+  });
+
+  // --- Audio (synthesized) ---
+  let actx, master;
+  function initAudio() {
+    if (actx) return;
+    actx = new (window.AudioContext || window.webkitAudioContext)();
+    master = actx.createGain();
+    master.gain.value = 0.8;
+    master.connect(actx.destination);
+  }
+  function env(duration=0.15, peak=0.35) {
+    const g = actx.createGain();
+    g.gain.value = 0.00001;
+    g.connect(master);
+    const now = actx.currentTime;
+    g.gain.exponentialRampToValueAtTime(peak, now + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.00001, now + duration);
+    return g;
+  }
+  function playWheel(len=0.12) {
+    if (!actx) return;
+    const g = env(len, 0.25);
+    const o = actx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(220, actx.currentTime);
+    o.frequency.exponentialRampToValueAtTime(800, actx.currentTime + Math.max(0.05, len*0.6));
+    o.connect(g);
+    o.start();
+    o.stop(actx.currentTime + len);
+  }
+  function playLidFlip() {
+    if (!actx) return;
+    const g = env(0.08, 0.3);
+    const o = actx.createOscillator();
+    o.type = 'square';
+    o.frequency.value = 120;
+    o.connect(g);
+    o.start();
+    o.stop(actx.currentTime + 0.08);
+  }
+  function playMiss() {
+    if (!actx) return;
+    const g = env(0.07, 0.18);
+    const o = actx.createOscillator();
+    o.type = 'triangle';
+    o.frequency.value = 200;
+    o.connect(g);
+    o.start();
+    o.stop(actx.currentTime + 0.07);
+  }
+  function playDry() {
+    if (!actx) return;
+    const g = env(0.25, 0.22);
+    const o = actx.createOscillator();
+    o.type = 'square';
+    o.frequency.value = 90;
+    o.connect(g);
+    o.start();
+    o.stop(actx.currentTime + 0.25);
+  }
+  function playSpark() {
+    if (!actx) return;
+    const dur = 0.12;
+    const noiseBuf = actx.createBuffer(1, actx.sampleRate * dur, actx.sampleRate);
+    const data = noiseBuf.getChannelData(0);
+    for (let i=0; i<data.length; i++) data[i] = (Math.random()*2-1) * (1 - i/data.length);
+    const src = actx.createBufferSource();
+    src.buffer = noiseBuf;
+    const bp = actx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 3000;
+    bp.Q.value = 2;
+    const g = env(0.14, 0.35);
+    src.connect(bp); bp.connect(g); src.start();
+    src.stop(actx.currentTime + dur);
+    const ping = actx.createOscillator();
+    const pg = env(0.18, 0.2);
+    ping.type = 'sine';
+    ping.frequency.setValueAtTime(900, actx.currentTime);
+    ping.frequency.exponentialRampToValueAtTime(1200, actx.currentTime + 0.08);
+    ping.connect(pg);
+    ping.start(); ping.stop(actx.currentTime + 0.18);
+  }
+  let flameNoise = null, flameNoiseGain = null, flameLP = null;
+  function startFlameNoise() {
+    if (!actx) return;
+    stopFlameNoise();
+    const dur = 2.0;
+    const noiseBuf = actx.createBuffer(1, actx.sampleRate * dur, actx.sampleRate);
+    const data = noiseBuf.getChannelData(0);
+    for (let i=0; i<data.length; i++) data[i] = (Math.random()*2-1);
+    const src = actx.createBufferSource();
+    src.buffer = noiseBuf;
+    src.loop = true;
+    const hp = actx.createBiquadFilter();
+    hp.type = 'highpass'; hp.frequency.value = 400;
+    flameLP = actx.createBiquadFilter();
+    flameLP.type = 'lowpass'; flameLP.frequency.value = 1200;
+    flameNoiseGain = actx.createGain();
+    flameNoiseGain.gain.value = 0.08;
+    src.connect(hp); hp.connect(flameLP); flameLP.connect(flameNoiseGain); flameNoiseGain.connect(master);
+    src.start();
+    flameNoise = src;
+  }
+  function stopFlameNoise() {
+    if (flameNoise) { try { flameNoise.stop(); } catch(e){} }
+    flameNoise = null; flameNoiseGain = null; flameLP = null;
+  }
+
+  // --- Render ---
+  function draw() {
+    ctx.clearRect(0,0,W,H);
+
+    const gBg = ctx.createRadialGradient(W/2, H*0.25, Math.min(W,H)*0.08, W/2, H/2, Math.max(W,H)*0.9);
+    gBg.addColorStop(0, '#111a27');
+    gBg.addColorStop(1, '#0b0f14');
+    ctx.fillStyle = gBg;
+    ctx.fillRect(0,0,W,H);
+
+    const L = lighterRect();
+
+    // shadow
+    ctx.save();
+    ctx.translate(L.x + L.w*0.5, L.y + L.h + 12);
+    ctx.scale(L.w*0.008, 1);
+    ctx.beginPath();
+    ctx.arc(0,0, 120, 0, Math.PI*2);
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.fill();
+    ctx.restore();
+
+    // body
+    const r = 18;
+    ctx.save();
+    ctx.beginPath();
+    roundedRectPath(ctx, L.x, L.y, L.w, L.h, r);
+    const bodyGrad = ctx.createLinearGradient(L.x, L.y, L.x+L.w, L.y+L.h);
+    bodyGrad.addColorStop(0, '#2b394a');
+    bodyGrad.addColorStop(0.5, '#1b2735');
+    bodyGrad.addColorStop(1, '#0f151d');
+    ctx.fillStyle = bodyGrad;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+
+    // lid
+    const lid = lidRect();
+    const hingeX = L.x + L.w*0.1;
+    const hingeY = lid.y + lid.h*0.9;
+    const lidW = L.w * 0.92;
+    const lidH = L.h * 0.22;
+
+    ctx.save();
+    ctx.translate(hingeX, hingeY);
+    const angle = -Math.PI * 0.9 * easeOutCubic(lidOpen);
+    ctx.rotate(angle);
+    ctx.translate(-hingeX, -hingeY);
+    ctx.beginPath();
+    roundedRectPath(ctx, L.x + L.w*0.04, lid.y, lidW, lidH, 14);
+    const lidGrad = ctx.createLinearGradient(L.x, lid.y, L.x + lidW, lid.y + lidH);
+    lidGrad.addColorStop(0, '#36465a');
+    lidGrad.addColorStop(1, '#182231');
+    ctx.fillStyle = lidGrad;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+
+    // wheel
+    const wh = wheelCircle();
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(wh.cx, wh.cy, wh.r, 0, Math.PI*2);
+    const wheelGrad = ctx.createRadialGradient(wh.cx-5, wh.cy-6, 4, wh.cx, wh.cy, wh.r+2);
+    wheelGrad.addColorStop(0, '#7b8798');
+    wheelGrad.addColorStop(1, '#1e2632');
+    ctx.fillStyle = wheelGrad;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+
+    // wick opening
+    const wk = wickPos();
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(wk.x, wk.y, L.w*0.07, L.w*0.035, 0, 0, Math.PI*2);
+    ctx.fillStyle = '#111820';
+    ctx.fill();
+    ctx.restore();
+
+    // flame
+    if (flameOn) {
+      const baseH = L.h * 0.48;
+      const f = 0.86 + 0.18*Math.sin(flickerT*4.2) + 0.06*Math.sin(flickerT*11.7);
+      const h = baseH * f;
+      const w = L.w * (0.18 + 0.02*Math.sin(flickerT*9.3));
+      drawFlame(wk.x, wk.y - 6, w, h);
+      // glow
+      ctx.save();
+      const glow = ctx.createRadialGradient(wk.x, wk.y - h*0.3, w*0.3, wk.x, wk.y - h*0.4, w*2.2);
+      glow.addColorStop(0, 'rgba(255,160,40,0.35)');
+      glow.addColorStop(1, 'rgba(255,160,40,0)');
+      ctx.fillStyle = glow;
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillRect(wk.x - w*2.5, wk.y - h*1.8, w*5, h*2.2);
+      ctx.restore();
+    }
+  }
+
+  function roundedRectPath(ctx, x, y, w, h, r) {
+    const rr = Math.min(r, w/2, h/2);
+    ctx.moveTo(x+rr, y);
+    ctx.arcTo(x+w, y,   x+w, y+h, rr);
+    ctx.arcTo(x+w, y+h, x,   y+h, rr);
+    ctx.arcTo(x,   y+h, x,   y,   rr);
+    ctx.arcTo(x,   y,   x+w, y,   rr);
+    ctx.closePath();
+  }
+
+  function drawFlame(cx, cy, w, h) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    // outer flame
+    const g = ctx.createLinearGradient(0, 0, 0, -h);
+    g.addColorStop(0, '#ffd34a');
+    g.addColorStop(0.3, '#ff9c2a');
+    g.addColorStop(0.7, '#ff6a00');
+    g.addColorStop(1, '#ffecc7');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    const halfW = w*0.5;
+    ctx.moveTo(0, 0);
+    ctx.bezierCurveTo(halfW, -h*0.25, halfW*0.9, -h*0.65, 0, -h);
+    ctx.bezierCurveTo(-halfW*0.9, -h*0.65, -halfW, -h*0.25, 0, 0);
+    ctx.closePath();
+    ctx.globalAlpha = 0.92;
+    ctx.fill();
+    // inner core
+    const g2 = ctx.createLinearGradient(0, -h*0.1, 0, -h*0.9);
+    g2.addColorStop(0, '#fff3cc');
+    g2.addColorStop(1, '#ffd87a');
+    ctx.fillStyle = g2;
+    ctx.globalAlpha = 0.85;
+    ctx.beginPath();
+    ctx.moveTo(0, -h*0.08);
+    ctx.bezierCurveTo(w*0.18, -h*0.35, w*0.12, -h*0.7, 0, -h*0.9);
+    ctx.bezierCurveTo(-w*0.12, -h*0.7, -w*0.18, -h*0.35, 0, -h*0.08);
+    ctx.fill();
+    ctx.restore();
+    ctx.globalAlpha = 1;
+  }
+
+  function easeOutCubic(t){ return 1- Math.pow(1-t,3); }
+
+  function update(dt) {
+    if (flameOn) {
+      fuel -= dt;
+      if (fuel <= 0) {
+        fuel = 0;
+        flameOn = false;
+        stopFlameNoise();
+        stopTorch();
+        setState('idle');
+        lidOpen = 0;
+      }
+      if (flameLP) flameLP.frequency.value = 900 + Math.sin(performance.now()*0.004)*250;
+      if (flameNoiseGain) flameNoiseGain.gain.value = 0.07 + Math.abs(Math.sin(performance.now()*0.006))*0.03;
+    }
+    if (!flameOn && state !== 'holdingTop') {
+      lidOpen = Math.max(0, lidOpen - dt * 0.7);
+    }
+    updateFuelBar();
+  }
+
+  function updateFuelBar() {
+    fuelBar.style.width = ((fuel / fuelMax) * 100).toFixed(1) + '%';
+  }
+
+  function loop(t) {
+    const dt = Math.min(0.1, (t - lastTime) / 1000);
+    lastTime = t;
+    flickerT += dt;
+    update(dt);
+    draw();
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
